@@ -1,0 +1,142 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: veriphy_backend
+    env_file: ./Veri-phy-backend/.env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: uvicorn src.main:app --host 0.0.0.0 --port 8000
+    volumes:
+      - ./Veri-phy-backend:/app:delegated
+    restart: unless-stopped
+    networks:
+      - veriphy_network
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: veriphy_worker
+    env_file: ./Veri-phy-backend/.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A src.worker.tasks worker -Q ai_inference --loglevel=info
+    volumes:
+      - ./Veri-phy-backend:/app:delegated
+    restart: unless-stopped
+    networks:
+      - veriphy_network
+
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: veriphy_beat
+    env_file: ./Veri-phy-backend/.env
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command: celery -A src.worker.beat beat --loglevel=info
+    volumes:
+      - ./Veri-phy-backend:/app:delegated
+    restart: unless-stopped
+    networks:
+      - veriphy_network
+
+  frontend:
+    build:
+      context: ./Veri-phy-frontend
+      dockerfile: Dockerfile
+    container_name: veriphy_frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - veriphy_network
+
+  mobile:
+    build:
+      context: ./Veri-phy-mobile
+      dockerfile: Dockerfile
+    container_name: veriphy_mobile
+    ports:
+      - "19000:19000"
+      - "19001:19001"
+      - "19002:19002"
+    environment:
+      - EXPO_DEVTOOLS_LISTEN_ADDRESS=0.0.0.0
+      - EXPO_PACKAGER_HOSTNAME=0.0.0.0
+      - REACT_NATIVE_PACKAGER_HOSTNAME=0.0.0.0
+    tty: true
+    stdin_open: true
+    restart: unless-stopped
+    networks:
+      - veriphy_network
+
+  demo:
+    build:
+      context: ./Veri-phy-demo
+      dockerfile: Dockerfile
+    container_name: veriphy_demo
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+    networks:
+      - veriphy_network
+
+  postgres:
+    container_name: veriphy_postgres
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: veriphy
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - veriphy_network
+
+  redis:
+    container_name: veriphy_redis
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - veriphy_network
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  veriphy_network:
+    driver: bridge
